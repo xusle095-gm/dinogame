@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dino Game</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; user-select: none; }
+  body { margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: center; background: #f7f7f7; font-family: monospace; }
+
+  /* wrapper-iin hemjeeg JS (fitToScreen) delgetsend taarch tohiruulna */
+  .wrapper { position: relative; width: 800px; height: 250px; }
+
+  /* Togloomiin gol hesg: hemjee ni 800x250 (JS-eer scale hiine) */
+  .world { position: absolute; top: 0; left: 0; width: 800px; height: 250px; overflow: hidden; background: #e6e0f8; border: 1px solid #ccc; transform-origin: top left; }
+  .score { position: absolute; top: 10px; right: 15px; font-size: 18px; color: #535353; z-index: 5; }
+  .start-screen { position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); font-size: 24px; color: #535353; text-align: center; z-index: 5; }
+  .hide { display: none; }
+
+  img { position: absolute; image-rendering: pixelated; }
+  .ground { bottom: 0; width: 800px; height: auto; }
+  .dino { left: 50px; height: 70px; width: auto; z-index: 2; }
+  .cloud { width: 70px; height: auto; z-index: 0; }
+  .cactus { bottom: 0; width: auto; }
+  .cactus.small { height: 40px; }
+  .cactus.big { height: 60px; }
+  .bird { height: 40px; width: auto; }
+  .dino.duck { height: 45px; }   /* Hevtsen dino-iin undur */
+</style>
+</head>
+<body>
+
+<div class="wrapper" id="wrapper">
+  <div class="world" id="world">
+    <div class="score" id="score">0</div>
+    <div class="start-screen" id="start">Press Space / Tap To Start</div>
+    <img src="ground.png" class="ground" id="g1">
+    <img src="ground.png" class="ground" id="g2">
+    <img src="dino.png" class="dino" id="dino">
+  </div>
+</div>
+
+<script>
+// =====================================================
+// 1. TOHIRGOO (iinhvv utguudiig ene hesegt oorchilno)
+// =====================================================
+const WORLD_W = 800;        // Togloomiin urt (px)
+const GRAVITY = 0.6;        // Tataltsal: ih bol dino hurdan buuna
+const JUMP = 11;            // Үсрэх хүч: ih bol dino ondor usrene
+const START_SPEED = 6;      // Ehnii hurd
+const BIRD_AFTER_SCORE = 100; // Ene onoonoos hoish shuvuu garch ehelne
+
+// Cactus-iin zuragnuud (size: "small" esvel "big")
+// big-cactus1.png baival ene jagsaalt-d nemj bolno
+const CACTUS_TYPES = [
+  { src: "cactus1.png",     size: "small" },
+  { src: "cactus2.png",     size: "small" },
+  { src: "cactus3.png",     size: "small" },
+  { src: "big-cactus2.png", size: "big" },
+  { src: "big-cactus3.png", size: "big" },
+];
+
+// =====================================================
+// 2. HTML-iin element-uudiig olj avah
+// =====================================================
+const wrapper = document.getElementById("wrapper");
+const world = document.getElementById("world");
+const scoreEl = document.getElementById("score");
+const startEl = document.getElementById("start");
+const g1 = document.getElementById("g1");
+const g2 = document.getElementById("g2");
+const dinoEl = document.getElementById("dino");
+
+// =====================================================
+// 3. Togloomiin huvisagchuud (ugugdul)
+// =====================================================
+let running = false;   // Togloom ehelsen vv?
+let over = false;      // Togloom duussan uu?
+let speed;             // Odoogiin hurd
+let score;             // Odoogiin onoo
+let hiScore = 0;       // Hamgiin ih onoo
+let groundX;           // Gazriin zuun/baruun bairlal
+let dinoY;             // Dino-iin gazraas hed undur baigaa
+let ducking = false;   // Dino hevtsen uu? (↓ tovch darsan uyd true)
+let duckImagesOk = true; // Hevtsen dino-iin zurag oldson uu?
+
+// Buh zuragiig umnu n achaalna (hooson blink garahgvi bolno)
+["dino.png", "dino-run1.png", "dino-run2.png", "dino-duck1.png", "dino-duck2.png",
+ "bird1.png", "bird2.png", "cloud.png"].forEach(function (name) {
+  const img = new Image();
+  img.src = name;
+});
+
+// Dino-iin zurag achaalagdahgvi bol dino alga bolohoos sergiilne
+dinoEl.onerror = function () {
+  console.error("Zurag oldsongvi: " + dinoEl.src + " (file-iin ner, folder-iig shalga)");
+  if (dinoEl.src.indexOf("duck") !== -1) {
+    duckImagesOk = false;                 // Hevtdeg zuraggvi bol hevtehgvi
+    dinoEl.classList.remove("duck");
+    dinoEl.src = "dino-run1.png";
+  }
+};
+let vy;                // Dino-iin ondor/dooshiin hurd
+let frame;             // Hed dahin shinechilsen be (animation-d heregtei)
+let nextObstacle;      // Дараагийн саад гарах хүртэл үлдсэн хугацаа
+let nextCloud;         // Daraagiin үүл garah hurtel
+let obstacles = [];    // Cactus bolon shuvuuguudiin jagsaalt
+let clouds = [];       // Uul-uudiin jagsaalt
+
+// =====================================================
+// 4. TOGLOOM EHLUULEH / DAHIN EHLUULEH
+// =====================================================
+function reset() {
+  speed = START_SPEED;
+  score = 0;
+  groundX = 0;
+  dinoY = 0;
+  vy = 0;
+  frame = 0;
+  nextObstacle = 60;
+  nextCloud = 20;
+
+  // Umnuh saad, uul-uudiig ustgana
+  obstacles.forEach(o => o.el.remove());
+  clouds.forEach(c => c.el.remove());
+  obstacles = [];
+  clouds = [];
+
+  over = false;
+  dinoEl.style.opacity = 1;
+  ducking = false;
+  dinoEl.classList.remove("duck");
+}
+
+function start() {
+  reset();
+  running = true;
+  startEl.classList.add("hide");
+  requestAnimationFrame(loop);
+}
+
+// =====================================================
+// 5. USRELT (Space, ↑ tovch esvel screen deer darah)
+// =====================================================
+function jump() {
+  // Togloom ehlegvi esvel duussan bol shineer ehluulne
+  if (!running || over) {
+    start();
+    return;
+  }
+  // Dino gazar deer baival l usrene (agaar usreh bolomjgvi)
+  if (dinoY === 0) {
+    vy = JUMP;
+  }
+}
+
+document.addEventListener("keydown", function (e) {
+  if (e.code === "Space" || e.code === "ArrowUp") {
+    e.preventDefault();
+    jump();
+  }
+});
+world.addEventListener("pointerdown", jump);
+
+// ↓ tovch darval dino hevtene, yalgavval bosno
+document.addEventListener("keydown", function (e) {
+  if (e.code === "ArrowDown") {
+    e.preventDefault();
+    ducking = true;
+  }
+});
+document.addEventListener("keyup", function (e) {
+  if (e.code === "ArrowDown") {
+    ducking = false;
+  }
+});
+
+// =====================================================
+// 6. SAAD BOLON UUL NEMEH
+// =====================================================
+
+// Cactus esvel shuvuu sanamsargvi nemne
+function spawnObstacle() {
+  const el = document.createElement("img");
+  let type = "cactus";
+
+  // Onoo hangalttai ih bol 3-aas 1 magadlaltai shuvuu garna
+  if (score > BIRD_AFTER_SCORE && Math.random() < 0.33) {
+    type = "bird";
+    el.src = "bird1.png";
+    el.className = "bird";
+    // Shuvuu 2 undurt neg-eer neg ni deer yavna
+    const heights = [15, 40];
+    el.style.bottom = heights[Math.floor(Math.random() * heights.length)] + "px";
+  } else {
+    // Cactus-iin 5 zuragnaas sanamsargvi songono
+    const pick = CACTUS_TYPES[Math.floor(Math.random() * CACTUS_TYPES.length)];
+    el.src = pick.src;
+    el.className = "cactus " + pick.size;
+  }
+
+  world.append(el);
+  obstacles.push({ el: el, x: WORLD_W, type: type });
+
+  // Daraagiin saad hed udaad garahiig sanamsargvi toolno
+  nextObstacle = 50 + Math.random() * 70 + (12 - speed) * 4;
+}
+
+// Dэлгэц дээр гоёл болгон үүл нэмнэ (мөргөлдөхгүй)
+function spawnCloud() {
+  const el = document.createElement("img");
+  el.src = "cloud.png";
+  el.className = "cloud";
+  el.style.top = (15 + Math.random() * 70) + "px";
+  world.append(el);
+  clouds.push({ el: el, x: WORLD_W });
+  nextCloud = 80 + Math.random() * 120;
+}
+
+// =====================================================
+// 7. MORGOLDOON SHALGAH
+// =====================================================
+
+// Zurgiin hed hesgiig bagasgana (zurgiin hoosoн хүрээ нь буруу мөргөлдөөн үүсгэхгүйн тулд)
+function shrink(r, p) {
+  return { left: r.left + p, right: r.right - p, top: r.top + p, bottom: r.bottom - p };
+}
+
+// 2 тэгш өнцөгт давхцаж байвал true буцаана
+function collides(a, b) {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+// =====================================================
+// 8. TOGLOOMIIN BUH YUMIIG SHINECHLEH (sekund tutam ~60 udaa)
+// =====================================================
+function update() {
+  frame++;
+  score += speed * 0.05;   // Onoo nemegdene
+  speed += 0.002;          // Hurd gaduur ihesne
+
+  // --- Gazar (zuun taliin ruu yavna) ---
+  groundX -= speed;
+  if (groundX <= -WORLD_W) groundX += WORLD_W;
+
+  // --- Dino-iin usrelt ---
+  if (dinoY > 0 || vy > 0) {
+    dinoY += vy;       // Bairlalaa oorchilno
+    vy -= GRAVITY;     // Tataltsal hurdiig bagasgana
+    if (dinoY <= 0) {  // Gazart hurvel zogsono
+      dinoY = 0;
+      vy = 0;
+    }
+  }
+
+  // --- Saad nemeh ---
+  nextObstacle--;
+  if (nextObstacle <= 0) spawnObstacle();
+
+  // --- Uul nemeh ---
+  nextCloud--;
+  if (nextCloud <= 0) spawnCloud();
+
+  // --- Saadiig zuun ruu hodolgoh ---
+  obstacles.forEach(function (o) {
+    o.x -= speed;
+    // Shuvuu 10 frame bolgond despair 2 zurgiig soligdono (hevlee hovjiх)
+    if (o.type === "bird") {
+      o.el.src = (Math.floor(frame / 10) % 2 === 0) ? "bird1.png" : "bird2.png";
+    }
+  });
+
+  // --- Uul-iig udaan hodolgoh (saadnaas udaan) ---
+  clouds.forEach(function (c) {
+    c.x -= speed * 0.3;
+  });
+
+  // --- Delgetsees garsan saad/uuliig ustgana ---
+  obstacles = obstacles.filter(function (o) {
+    if (o.x < -150) { o.el.remove(); return false; }
+    return true;
+  });
+  clouds = clouds.filter(function (c) {
+    if (c.x < -100) { c.el.remove(); return false; }
+    return true;
+  });
+
+  // --- Dino-iin zurag songoh ---
+  if (dinoY > 0) {
+    // Agaart baival: usreh zurag
+    dinoEl.classList.remove("duck");
+    dinoEl.src = "dino.png";
+  } else if (ducking && duckImagesOk) {
+    // Hevtsen bol: 2 hevtsen zurag soligdono
+    dinoEl.classList.add("duck");
+    dinoEl.src = (Math.floor(frame / 6) % 2 === 0) ? "dino-duck1.png" : "dino-duck2.png";
+  } else {
+    // Ontsgoi: guih zurag
+    dinoEl.classList.remove("duck");
+    dinoEl.src = (Math.floor(frame / 6) % 2 === 0) ? "dino-run1.png" : "dino-run2.png";
+  }
+
+  // --- Morgoldoon shalgah ---
+  const dinoRect = shrink(dinoEl.getBoundingClientRect(), 8);
+  for (let i = 0; i < obstacles.length; i++) {
+    const obstacleRect = shrink(obstacles[i].el.getBoundingClientRect(), 6);
+    if (collides(obstacleRect, dinoRect)) {
+      gameOver();
+    }
+  }
+}
+
+// Togloom duussan ued yu hiihiig ene function-d bichne
+function gameOver() {
+  over = true;
+  hiScore = Math.max(hiScore, Math.floor(score));
+  dinoEl.src = "dino.png";
+  dinoEl.classList.remove("duck");
+  dinoEl.style.opacity = 0.5;
+  startEl.textContent = "Game Over - Press Space / Tap";
+  startEl.classList.remove("hide");
+}
+
+// =====================================================
+// 9. DELGETSEND ZURAG ZURAH (bairlaliig element-uudad ogno)
+// =====================================================
+function render() {
+  g1.style.left = groundX + "px";
+  g2.style.left = (groundX + WORLD_W) + "px";
+  dinoEl.style.bottom = dinoY + "px";
+
+  obstacles.forEach(function (o) { o.el.style.left = o.x + "px"; });
+  clouds.forEach(function (c) { c.el.style.left = c.x + "px"; });
+
+  scoreEl.textContent =
+    "HI " + String(hiScore).padStart(5, "0") + "  " +
+    String(Math.floor(score)).padStart(5, "0");
+}
+
+// =====================================================
+// 10. GOL LOOP (sekund tutam ~60 udaa davtagdana)
+// =====================================================
+function loop() {
+  if (!over) update();
+  render();
+  if (!over) requestAnimationFrame(loop);
+}
+
+// =====================================================
+// 11. DELGETSNII HEMJEEND TAARCH SCALE HIIH (responsive)
+// =====================================================
+function fitToScreen() {
+  // Delgets 800px-ees jijig bol togloomiig bagasgana (hamgiin ih ni 1)
+  const scale = Math.min(1, (window.innerWidth - 20) / WORLD_W);
+  world.style.transform = "scale(" + scale + ")";
+  wrapper.style.width = WORLD_W * scale + "px";
+  wrapper.style.height = 250 * scale + "px";
+}
+window.addEventListener("resize", fitToScreen);
+
+// =====================================================
+// 12. EHLEL
+// =====================================================
+fitToScreen();
+reset();
+render();
+</script>
+</body>
+</html>
